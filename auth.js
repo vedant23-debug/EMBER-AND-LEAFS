@@ -20,9 +20,9 @@
   const SUPABASE_KEY = "sb_publishable_kbbQ-sq1teR-cxNR7Zsnog_j0d1q3tm"; // publishable key: safe to be public
 
   /* ---------- Supabase Auth over plain fetch (no extra library needed) ---------- */
-  async function api(path, body, token) {
+  async function api(path, body, token, method) {
     const res = await fetch(`${SUPABASE_URL}/auth/v1/${path}`, {
-      method: "POST",
+      method: method || "POST",
       headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: body ? JSON.stringify(body) : undefined
     });
@@ -87,7 +87,9 @@
     if (m.includes("not confirmed")) return "Please confirm your email first. We sent you a link when you registered.";
     if (m.includes("already registered") || c === "user_already_exists") return "This email already has an account. Please log in instead.";
     if (m.includes("database error")) return "This mobile number or email is already registered. Please log in instead.";
+    if (c === "same_password" || m.includes("different from the old")) return "Please choose a password different from your old one.";
     if (c === "weak_password") return "Please choose a stronger password.";
+    if (err.status === 401 || c === "session_not_found" || c === "bad_jwt") return "This reset link has expired. Please request a new one.";
     if (err.status === 429 || c.includes("rate_limit")) return "Too many attempts. Please wait a minute and try again.";
     if (err instanceof TypeError) return "Couldn’t reach the server. Check your internet connection.";
     return "Something went wrong. Please try again.";
@@ -109,7 +111,7 @@
   const dlg = h("dialog", { class: "modal small-modal", id: "authDialog", "aria-labelledby": "authTitle" });
   document.body.append(dlg);
   let resumeAction = null; // what to do right after sign-in (e.g. continue to the payment step)
-  dlg.addEventListener("close", () => { resumeAction = null; });
+  dlg.addEventListener("close", () => { resumeAction = null; recovery = null; });
 
   const setErr = (id, msg) => { const n = $("#" + id + "Error", dlg); if (n) n.textContent = msg || ""; };
   const val = id => ($("#" + id, dlg) || {}).value || "";
@@ -155,6 +157,57 @@
       return;
     }
 
+    if (mode === "forgot") {
+      const btn = h("button", { class: "button button-dark full", type: "submit", text: "Send reset link" });
+      const err = h("p", { class: "auth-form-error", role: "alert" });
+      const form = h("form", { novalidate: true },
+        fld("fpEmail", "Email address", { type: "email", autocomplete: "email" }),
+        err, btn,
+        h("p", { class: "auth-switch" }, h("button", { class: "text-btn", type: "button", text: "Back to log in", on: { click: () => render("login") } })));
+      form.addEventListener("submit", async e => {
+        e.preventDefault(); err.textContent = ""; setErr("fpEmail");
+        const email = val("fpEmail").trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { setErr("fpEmail", "Enter the email you registered with."); return; }
+        busy(btn, true);
+        try {
+          const back = /^https?:$/.test(location.protocol) ? "?redirect_to=" + encodeURIComponent(location.origin + location.pathname) : "";
+          await api("recover" + back, { email });
+          // Same message whether or not the email exists, so nobody can probe which emails are registered.
+          dlg.replaceChildren(...head("Check your email", "If an account exists for " + email + ", we’ve sent a link to reset your password. The link works for a limited time."),
+            h("div", { class: "builder-actions" }, h("button", { class: "button button-dark", type: "button", text: "Back to log in", on: { click: () => render("login") } })));
+        } catch (ex) { err.textContent = friendly(ex); busy(btn, false, "Send reset link"); }
+      });
+      dlg.replaceChildren(...head("Forgot password", "Enter your email and we’ll send you a link to choose a new password."), form);
+      return;
+    }
+
+    if (mode === "reset") {
+      const btn = h("button", { class: "button button-dark full", type: "submit", text: "Save new password" });
+      const err = h("p", { class: "auth-form-error", role: "alert" });
+      const form = h("form", { novalidate: true },
+        fld("rsPassword", "New password", { type: "password", autocomplete: "new-password" }, "At least 8 characters, with a letter and a number."),
+        fld("rsConfirm", "Confirm new password", { type: "password", autocomplete: "new-password" }),
+        err, btn);
+      form.addEventListener("submit", async e => {
+        e.preventDefault(); err.textContent = ""; setErr("rsPassword"); setErr("rsConfirm");
+        const pw = val("rsPassword"), pw2 = val("rsConfirm");
+        let bad = false;
+        if (pw.length < 8 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)) { setErr("rsPassword", "Use at least 8 characters, with a letter and a number."); bad = true; }
+        if (pw2 !== pw) { setErr("rsConfirm", "The two passwords don’t match."); bad = true; }
+        if (bad) return;
+        if (!recovery) { err.textContent = "This reset link has expired. Please request a new one."; return; }
+        busy(btn, true);
+        try {
+          const u = await api("user", { password: pw }, recovery.access_token, "PUT");
+          const rec = recovery; recovery = null;
+          finish({ access_token: rec.access_token, refresh_token: rec.refresh_token, expires_at: rec.expires_at,
+                   user: { id: u.id, email: u.email, user_metadata: u.user_metadata || {} } }, "Password changed. You’re signed in.");
+        } catch (ex) { err.textContent = friendly(ex); busy(btn, false, "Save new password"); }
+      });
+      dlg.replaceChildren(...head("Choose a new password", "Set a new password for your account."), form);
+      return;
+    }
+
     if (mode === "login") {
       const btn = h("button", { class: "button button-dark full", type: "submit", text: "Log in" });
       const err = h("p", { class: "auth-form-error", role: "alert" });
@@ -162,6 +215,7 @@
         fld("liEmail", "Email address", { type: "email", autocomplete: "email" }),
         fld("liPassword", "Password", { type: "password", autocomplete: "current-password" }),
         err, btn,
+        h("p", { class: "auth-switch" }, h("button", { class: "text-btn", type: "button", text: "Forgot password?", on: { click: () => render("forgot") } })),
         h("p", { class: "auth-switch" }, "New here? ", h("button", { class: "text-btn", type: "button", text: "Create an account", on: { click: () => render("signup") } })));
       form.addEventListener("submit", async e => {
         e.preventDefault(); err.textContent = ""; setErr("liEmail"); setErr("liPassword");
@@ -233,6 +287,28 @@
     set("customerName", meta().full_name); set("customerEmail", user().email); set("customerPhone", meta().phone);
   }
 
+  /* ---------- Password-reset link: the email link brings the customer back with a token in the URL ---------- */
+  let recovery = null;
+  function handleRecoveryLink() {
+    const raw = location.hash.replace(/^#/, "");
+    if (!raw || (raw.indexOf("access_token=") === -1 && raw.indexOf("error") === -1)) return;
+    const p = new URLSearchParams(raw);
+    const isRecovery = p.get("type") === "recovery" && p.get("access_token");
+    const isError = p.get("error") || p.get("error_code");
+    if (!isRecovery && !isError) return;
+    history.replaceState(null, "", location.pathname + location.search); // remove the token from the address bar
+    if (isRecovery) {
+      recovery = {
+        access_token: p.get("access_token"), refresh_token: p.get("refresh_token") || "",
+        expires_at: Number(p.get("expires_at")) || Math.floor(Date.now() / 1000) + (Number(p.get("expires_in")) || 3600)
+      };
+      open("reset");
+    } else {
+      toast("That reset link has expired or was already used. Please request a new one.", "error");
+      open("forgot");
+    }
+  }
+
   /* ---------- Header button ---------- */
   let btn;
   function renderHeader() {
@@ -252,14 +328,14 @@
     const el = e.target.closest('[data-next="4"], [data-goto="4"]');
     if (!el) return;
     e.preventDefault(); e.stopPropagation();
-    open("signup", () => el.click());
+    open(undefined, () => el.click());
   }, true);
 
   /* ---------- Gate 2 (backup): the order itself can never be submitted while signed out ---------- */
   document.addEventListener("submit", e => {
     if (!e.target || e.target.id !== "subscriptionForm" || user()) return;
     e.preventDefault(); e.stopPropagation();
-    open("signup", () => { const f = $("#subscriptionForm"); if (f) f.requestSubmit(); });
+    open(undefined, () => { const f = $("#subscriptionForm"); if (f) f.requestSubmit(); });
   }, true);
 
   /* ---------- Gate 3 (backup): payment options stay hidden until the customer is signed in ---------- */
@@ -273,7 +349,7 @@
     if (!lockBox) {
       lockBox = h("div", { class: "notice", id: "paymentLock" },
         h("strong", { text: "Create your account to choose how to pay. " }),
-        h("button", { class: "button button-dark", type: "button", text: "Account Registration", on: { click: () => open("signup", () => {}) } }));
+        h("button", { class: "button button-dark", type: "button", text: "Account Registration", on: { click: () => open(undefined, () => {}) } }));
     }
     const anchor = panel || ($("#termsCheck") && $("#termsCheck").closest("label"));
     if (anchor && !lockBox.isConnected) anchor.before(lockBox);
@@ -282,7 +358,8 @@
   listeners.push(syncLock);
 
   /* If the saved session has expired for good, quietly drop it. */
-  A.register(() => { mountHeader(); syncLock(); if (session) getToken().then(() => { prefill(); syncLock(); }); });
+  window.addEventListener("hashchange", handleRecoveryLink);
+  A.register(() => { mountHeader(); syncLock(); handleRecoveryLink(); if (session) getToken().then(() => { prefill(); syncLock(); }); });
 
   window.ELAuth = Object.freeze({ user, getToken, open, logout, onChange: fn => listeners.push(fn), isSignedIn: () => !!session });
 })();
