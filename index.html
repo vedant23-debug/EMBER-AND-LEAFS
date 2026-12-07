@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Ember & Leaf</title>
+<style>
+body {
+    font-family: Arial, sans-serif;
+    background: #f5f0e6;
+    margin: 0;
+    text-align: center;
+    color: #354333;
+}
+header {
+    background: #354333;
+    color: white;
+    padding: 22px;
+}
+header h1 {
+    margin: 0;
+    font-size: 32px;
+}
+.container {
+    background: white;
+    width: 85%;
+    max-width: 450px;
+    margin: 30px auto;
+    padding: 25px;
+    border-radius: 12px;
+    box-shadow: 0 3px 12px #bbb;
+}
+label {
+    display: block;
+    text-align: left;
+    margin: 15px 0 6px;
+    font-weight: bold;
+}
+select, input {
+    width: 100%;
+    padding: 10px;
+    border: 1px solid #aaa;
+    border-radius: 5px;
+    box-sizing: border-box;
+}
+select[multiple] {
+    height: 130px;
+}
+button {
+    background: #526b48;
+    color: white;
+    border: none;
+    padding: 12px;
+    width: 100%;
+    margin-top: 20px;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 16px;
+}
+button:hover {
+    background: #354333;
+}
+#summary {
+    margin-top: 20px;
+    padding: 15px;
+    background: #edf3e9;
+    border-radius: 8px;
+    text-align: left;
+}
+</style>
+</head>
+<body>
+
+<header>
+<h1>Ember & Leaf</h1>
+<p>Discover the Art of Fine Tea & Coffee</p>
+</header>
+
+<div class="container">
+<h2>Subscribe to Our Collection</h2>
+
+<form id="orderForm">
+<label>Select Tea & Coffee</label>
+<select id="products" multiple required>
+<option value="120">Green Tea - ₹120</option>
+<option value="150">Black Tea - ₹150</option>
+<option value="180">Masala Chai - ₹180</option>
+<option value="200">Chamomile Tea - ₹200</option>
+<option value="250">Arabica Coffee - ₹250</option>
+<option value="280">Espresso Coffee - ₹280</option>
+</select>
+
+<label>Delivery Interval</label>
+<select id="interval">
+<option>Weekly</option>
+<option>Monthly</option>
+</select>
+
+<label>Quantity (Packs)</label>
+<input type="number" id="quantity" min="1" value="1" required>
+
+<label>First Delivery Date</label>
+<input type="date" id="date" required>
+
+<button type="submit">Submit Order</button>
+</form>
+
+<div id="summary"></div>
+</div>
+
+<script>
+document.getElementById("orderForm").onsubmit =
+function(event) {
+    event.preventDefault();
+
+    let products = document.getElementById("products");
+    let quantity = Number(document.getElementById("quantity").value);
+    let interval = document.getElementById("interval").value;
+    let date = document.getElementById("date").value;
+
+    let selected = [];
+    let total = 0;
+
+    for (let option of products.selectedOptions) {
+        selected.push(option.text);
+        total += Number(option.value);
+    }
+
+    if (selected.length === 0 || quantity < 1 || !date) {
+        alert("Please fill all details!");
+        return;
+    }
+
+    total = total * quantity;
+
+    document.getElementById("summary").innerHTML =
+    "<h3>Purchase Summary</h3>" +
+    "<p><b>Products:</b> " + selected.join(", ") + "</p>" +
+    "<p><b>Quantity:</b> " + quantity + " pack(s)</p>" +
+    "<p><b>Delivery:</b> " + interval + "</p>" +
+    "<p><b>First Delivery:</b> " + date + "</p>" +
+    "<p><b>Total Price:</b> ₹" + total + "</p>" +
+    "<h3>Thank you for choosing Ember & Leaf!</h3>";
+};
+</script>
+
+</body>
+</html>
